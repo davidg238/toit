@@ -98,6 +98,8 @@ class BaseMbedTlsSocket : public TlsSocket {
                           mbedtls_tls_prf_types prf);
   // Null if the handshake didn't get that far, or the derivation failed.
   const uint8* key_block() const { return has_key_block_ ? key_block_ : null; }
+  // A server checks its client only if it was given roots for that.
+  bool verifies_peer() const { return conf_.MBEDTLS_PRIVATE(authmode) != MBEDTLS_SSL_VERIFY_NONE; }
   bool is_server() const { return mbedtls_ssl_conf_get_endpoint(&conf_) == MBEDTLS_SSL_IS_SERVER; }
 #endif
 

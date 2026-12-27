@@ -884,12 +884,30 @@ static int toit_tls_recv(void* ctx, unsigned char * buf, size_t len) {
   return result;
 }
 
+#if defined(TOIT_ZEPHYR) && defined(MBEDTLS_HAVE_TIME_DATE)
+// Boards start at 1970, where every certificate is from the future. Any clock
+// before this code was written has not been set (ztoit#80).
+static const int64 CLOCK_SET_AFTER = 1767225600;  // 2026-01-01T00:00:00Z.
+
+static bool clock_is_set() {
+  struct timespec now{};
+  return OS::get_real_time(&now) && now.tv_sec >= CLOCK_SET_AFTER;
+}
+#endif
+
 PRIMITIVE(init_socket) {
   ARGS(BaseMbedTlsSocket, socket, cstring, transport_id, bool, skip_certificate_validation);
   USE(transport_id);
   if (skip_certificate_validation) {
     socket->disable_certificate_validation();
   } else {
+#if defined(TOIT_ZEPHYR) && defined(MBEDTLS_HAVE_TIME_DATE)
+    if (socket->verifies_peer() && !clock_is_set()) {
+      String* str = process->allocate_string("TLS: clock not set, certificate dates can't be checked");
+      if (str == null) FAIL(ALLOCATION_FAILED);
+      return Primitive::mark_as_error(str);
+    }
+#endif
     socket->apply_certs(process);
   }
   if (!socket->init()) FAIL(MALLOC_FAILED);

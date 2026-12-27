@@ -2514,7 +2514,7 @@ PRIMITIVE(get_real_time_clock) {
 }
 
 PRIMITIVE(set_real_time_clock) {
-#ifdef TOIT_FREERTOS
+#if defined(TOIT_FREERTOS) || defined(TOIT_ZEPHYR)
   ARGS(int64, tv_sec, int64, tv_nsec);
   if (sizeof(timespec::tv_sec) == sizeof(long) && (tv_sec < LONG_MIN || tv_sec > LONG_MAX)) FAIL(INVALID_ARGUMENT);
   if (tv_nsec < LONG_MIN || tv_nsec > LONG_MAX) FAIL(INVALID_ARGUMENT);
