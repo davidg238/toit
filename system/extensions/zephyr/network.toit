@@ -123,8 +123,9 @@ class BleModule implements NetworkModule:
   disconnect -> none:
 
 /**
-LTE through the nRF9160's modem. A missing SIM or a modem fault fails at once; a
-  refused registration does not, as the modem goes on to other networks.
+LTE through the nRF9160's modem. A missing SIM or a modem that does not start fails
+  at once. A refused registration does not, as the modem goes on to other networks,
+  nor does its reset loop, which ends by itself.
 */
 class LteModule implements NetworkModule:
   connect -> none:
@@ -136,9 +137,10 @@ class LteModule implements NetworkModule:
       if state == LTE-UP_: break
       if state == LTE-NO-SIM_: fail_ "lte: no usable SIM"
       if state == LTE-FAULT_: fail_ "lte: modem fault"
-      if state == LTE-RESET-LOOP_: fail_ "lte: too many resets, the modem joins no network for 30 minutes"
       if Time.monotonic-us > deadline:
-        fail_ (state == LTE-DENIED_ ? "lte: registration denied" : "lte: no network found")
+        if state == LTE-DENIED_: fail_ "lte: registration denied"
+        if state == LTE-RESET-LOOP_: fail_ "lte: too many resets, the modem joins no network for 30 minutes"
+        fail_ "lte: no network found"
       sleep --ms=100
     print "lte: up in $((Time.monotonic-us - start) / 1_000) ms"
 

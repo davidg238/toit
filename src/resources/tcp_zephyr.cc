@@ -15,7 +15,8 @@
 
 #include "../top.h"
 
-#if defined(TOIT_ZEPHYR) && defined(CONFIG_NET_SOCKETS) && defined(CONFIG_NET_TCP)
+// Offloaded sockets (the nRF9160 modem) bring their own TCP.
+#if defined(TOIT_ZEPHYR) && defined(CONFIG_NET_SOCKETS) && (defined(CONFIG_NET_TCP) || defined(CONFIG_NET_SOCKETS_OFFLOAD))
 
 #include <cstring>
 #include <zephyr/net/socket.h>
@@ -65,7 +66,7 @@ class SocketResourceGroup : public ResourceGroup {
     if (data & ZSOCK_POLLIN) state |= TCP_READ;
     if (data & ZSOCK_POLLOUT) state |= TCP_WRITE;
     if (data & ZSOCK_POLLHUP) state |= TCP_CLOSE;
-    if (data & ZSOCK_POLLERR) state |= TCP_ERROR;
+    if (data & (ZSOCK_POLLERR | ZSOCK_POLLNVAL)) state |= TCP_ERROR;
     return state;
   }
 };
@@ -257,4 +258,4 @@ PRIMITIVE(gc) {
 
 }  // namespace toit
 
-#endif  // TOIT_ZEPHYR && CONFIG_NET_SOCKETS && CONFIG_NET_TCP
+#endif  // TOIT_ZEPHYR && CONFIG_NET_SOCKETS && (CONFIG_NET_TCP || CONFIG_NET_SOCKETS_OFFLOAD)

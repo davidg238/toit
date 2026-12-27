@@ -56,7 +56,7 @@ class UdpResourceGroup : public ResourceGroup {
   uint32_t on_event(Resource* resource, word data, uint32_t state) override {
     if (data & ZSOCK_POLLIN) state |= UDP_READ;
     if (data & ZSOCK_POLLOUT) state |= UDP_WRITE;
-    if (data & (ZSOCK_POLLERR | ZSOCK_POLLHUP)) state |= UDP_ERROR;
+    if (data & (ZSOCK_POLLERR | ZSOCK_POLLHUP | ZSOCK_POLLNVAL)) state |= UDP_ERROR;
     return state;
   }
 };

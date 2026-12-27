@@ -114,6 +114,9 @@ void ZsockEventSource::entry() {
       if (revents == 0) continue;
       Entry* e = find(fds[i].fd);
       if (e == null || e->closing) continue;
+      // An error stays reported while the fd is polled: skip the fd until a
+      // primitive arms it again, or this thread spins (ztoit#76).
+      if (revents & (ZSOCK_POLLERR | ZSOCK_POLLHUP | ZSOCK_POLLNVAL)) e->armed = 0;
       e->armed &= ~(revents & (ZSOCK_POLLIN | ZSOCK_POLLOUT));
       Resource* r = find_resource_by_id(locker, e->fd);
       if (r != null) dispatch(locker, r, revents);
