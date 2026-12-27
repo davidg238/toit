@@ -22,15 +22,23 @@ THREAD-ATTACH-TIMEOUT-MS_ ::= 60_000  // As ztoit's boot-time attach was.
 THREAD-ROLE-CHILD_ ::= 2  // otDeviceRole: child, router (3) and leader (4) are attached.
 WIFI-CONNECT-TIMEOUT-MS_ ::= 30_000  // Association plus DHCP; not tuned.
 BLE-CONNECT-TIMEOUT-MS_ ::= 30_000  // The bonded relay finding the advertiser; not tuned.
+LTE-REGISTER-TIMEOUT-MS_ ::= 300_000  // The first search scans many bands; not tuned.
 LINK-THREAD_ ::= 1  // link-kind_.
 LINK-WIFI_ ::= 2
 LINK-BLE_ ::= 3
 LINK-IP_ ::= 4
+LINK-LTE_ ::= 5
+
+// lte-state_ (ztoit modules/toit/lte/lte_link.h).
+LTE-UP_ ::= 2
+LTE-NO-SIM_ ::= 3
+LTE-DENIED_ ::= 4
+LTE-FAULT_ ::= 5
 
 /**
 net.open on Zephyr: sockets run in the client process on the VM's own
   primitives (udp_zephyr.cc), so nothing is proxied, as on the host.
-The build's link (Thread, WiFi, BLE or IP, $link-kind_) comes up on the first open
+The build's link (Thread, WiFi, BLE, LTE or IP, $link-kind_) comes up on the first open
   and goes down after the last close (the stock $NetworkState count). Without
   any in the build, open throws.
 */
@@ -55,6 +63,7 @@ link-module_ -> NetworkModule:
   if kind == LINK-WIFI_: return WifiModule
   if kind == LINK-BLE_: return BleModule
   if kind == LINK-IP_: return IpModule
+  if kind == LINK-LTE_: return LteModule
   throw "UNSUPPORTED"
 
 class ThreadModule implements NetworkModule:
@@ -113,6 +122,34 @@ class BleModule implements NetworkModule:
   disconnect -> none:
 
 /**
+LTE through the nRF9160's modem. A missing SIM or a modem fault fails at once; a
+  refused registration does not, as the modem goes on to other networks.
+*/
+class LteModule implements NetworkModule:
+  connect -> none:
+    start := Time.monotonic-us
+    lte-up_
+    deadline := start + LTE-REGISTER-TIMEOUT-MS_ * 1_000
+    while true:
+      state := lte-state_
+      if state == LTE-UP_: break
+      if state == LTE-NO-SIM_: fail_ "lte: no usable SIM"
+      if state == LTE-FAULT_: fail_ "lte: modem fault"
+      if Time.monotonic-us > deadline:
+        fail_ (state == LTE-DENIED_ ? "lte: registration denied" : "lte: no network found")
+      sleep --ms=100
+    print "lte: up in $((Time.monotonic-us - start) / 1_000) ms"
+
+  // The state count calls disconnect after a failed connect.
+  fail_ message/string -> none:
+    print message
+    throw message
+
+  disconnect -> none:
+    lte-down_
+    print "lte: down"
+
+/**
 An IP interface Zephyr brings up itself (loopback, Ethernet: the QEMU test
   runs, ztoit#61): open and close leave it alone.
 */
@@ -126,10 +163,20 @@ link-name_ -> string:
   if kind == LINK-WIFI_: return "wifi"
   if kind == LINK-BLE_: return "ble"
   if kind == LINK-IP_: return "ip"
+  if kind == LINK-LTE_: return "lte"
   return "thread"
 
 link-kind_ -> int:
   #primitive.ztoit.link-kind
+
+lte-up_ -> none:
+  #primitive.ztoit.lte-up
+
+lte-state_ -> int:
+  #primitive.ztoit.lte-state
+
+lte-down_ -> none:
+  #primitive.ztoit.lte-down
 
 ble-ready_ -> bool:
   #primitive.ztoit.ble-ready

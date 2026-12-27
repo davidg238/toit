@@ -338,6 +338,9 @@ namespace toit {
   PRIMITIVE(speech_say, 1)                   \
   PRIMITIVE(speech_busy, 0)                  \
   PRIMITIVE(observe, 2)                      \
+  PRIMITIVE(lte_up, 0)                       \
+  PRIMITIVE(lte_state, 0)                    \
+  PRIMITIVE(lte_down, 0)                     \
 
 #define MODULE_UNIX_SOCKET(PRIMITIVE)        \
   PRIMITIVE(init, 0)                         \

@@ -59,6 +59,9 @@ TYPE_PRIMITIVE_BYTE_ARRAY(lc3_encode)
 TYPE_PRIMITIVE_BOOL(speech_say)
 TYPE_PRIMITIVE_BOOL(speech_busy)
 TYPE_PRIMITIVE_NULL(observe)
+TYPE_PRIMITIVE_NULL(lte_up)
+TYPE_PRIMITIVE_SMI(lte_state)
+TYPE_PRIMITIVE_NULL(lte_down)
 
 }  // namespace toit::compiler
 }  // namespace toit

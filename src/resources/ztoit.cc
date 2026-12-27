@@ -60,6 +60,10 @@
 #include <zephyr/net/dhcpv4.h>
 #endif
 
+#if defined(CONFIG_TOIT_LTE)
+#include <lte_link.h>
+#endif
+
 #if defined(CONFIG_NET_L2_OPENTHREAD)
 #include <zephyr/net/net_if.h>
 #include <zephyr/net/openthread.h>
@@ -652,7 +656,8 @@ PRIMITIVE(thread_down) {
 
 // Which link the build carries, for the system program's network provider:
 // 0 none, 1 Thread, 2 WiFi, 3 Bluetooth LE to a relay (udp_ble.cc), 4 an IP
-// interface Zephyr brings up itself (loopback, Ethernet; CONFIG_TOIT_LINK_IP).
+// interface Zephyr brings up itself (loopback, Ethernet; CONFIG_TOIT_LINK_IP),
+// 5 LTE.
 PRIMITIVE(link_kind) {
 #if defined(CONFIG_NET_L2_OPENTHREAD)
   return Smi::from(1);
@@ -660,6 +665,8 @@ PRIMITIVE(link_kind) {
   return Smi::from(2);
 #elif defined(CONFIG_BT) && !defined(CONFIG_NET_SOCKETS)
   return Smi::from(3);
+#elif defined(CONFIG_TOIT_LTE)
+  return Smi::from(5);
 #elif defined(CONFIG_TOIT_LINK_IP)
   return Smi::from(4);
 #else
@@ -749,6 +756,37 @@ PRIMITIVE(wifi_down) {
   ztoit_link_going_down();
   net_dhcpv4_stop(iface);  // Drops the lease, so a stale address cannot read as up.
   (void)net_mgmt(NET_REQUEST_WIFI_DISCONNECT, iface, null, 0);
+  return process->null_object();
+#else
+  FAIL(UNSUPPORTED);
+#endif
+}
+
+// LTE, by ztoit's modules/toit/lte/lte_link.c: up and down return at once and the
+// modem follows on its own thread. Toit polls lte_state, whose values are that
+// file's enum (lte_link.h).
+PRIMITIVE(lte_up) {
+#if defined(CONFIG_TOIT_LTE)
+  lte_link_up();
+  ztoit_link_up();
+  return process->null_object();
+#else
+  FAIL(UNSUPPORTED);
+#endif
+}
+
+PRIMITIVE(lte_state) {
+#if defined(CONFIG_TOIT_LTE)
+  return Smi::from(lte_link_state());
+#else
+  FAIL(UNSUPPORTED);
+#endif
+}
+
+PRIMITIVE(lte_down) {
+#if defined(CONFIG_TOIT_LTE)
+  ztoit_link_going_down();
+  lte_link_down();
   return process->null_object();
 #else
   FAIL(UNSUPPORTED);
