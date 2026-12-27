@@ -462,7 +462,9 @@ class Session:
       reader_.close
       reader_ = null
     if writer_:
-      writer_.close
+      // Closing the writer half-closes the transport, which not every network
+      // stack can do. That must not keep the caller from closing all of it.
+      catch: writer_.close
       writer_ = null
     symmetric-session_ = null
 

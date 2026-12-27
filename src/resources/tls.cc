@@ -23,7 +23,11 @@
 #include <mbedtls/oid.h>
 #include <mbedtls/pem.h>
 #include <mbedtls/platform.h>
-#if MBEDTLS_VERSION_MAJOR >= 3
+#if MBEDTLS_VERSION_MAJOR >= 4
+#include <mbedtls/cipher.h>
+#include <mbedtls/platform_util.h>
+#include <mbedtls/ssl_ciphersuites.h>
+#elif MBEDTLS_VERSION_MAJOR >= 3
 #include <../library/ssl_misc.h>
 #include <mbedtls/cipher.h>
 #else
@@ -50,8 +54,10 @@
 namespace toit {
 
 void MbedTlsResourceGroup::uninit() {
+#if MBEDTLS_VERSION_MAJOR < 4
   mbedtls_ctr_drbg_free(&ctr_drbg_);
   mbedtls_entropy_free(&entropy_);
+#endif
 }
 
 void BaseMbedTlsSocket::uninit_certs() {
@@ -60,7 +66,7 @@ void BaseMbedTlsSocket::uninit_certs() {
   private_key_ = null;
 }
 
-#if MBEDTLS_VERSION_MAJOR >= 3
+#if MBEDTLS_VERSION_MAJOR == 3
 static int random_generator(void* arg, unsigned char* output, size_t len) {
   auto mixer = reinterpret_cast<EntropyMixer*>(arg);
   return mixer->get_entropy(output, len);
@@ -73,7 +79,7 @@ int BaseMbedTlsSocket::add_certificate(X509Certificate* cert, const uint8_t* pri
   private_key_ = _new mbedtls_pk_context;
   if (!private_key_) return MBEDTLS_ERR_PK_ALLOC_FAILED;
   mbedtls_pk_init(private_key_);
-#if MBEDTLS_VERSION_MAJOR >= 3
+#if MBEDTLS_VERSION_MAJOR == 3
   // We need a random number generator to blind the calculations in the RSA, to
   // avoid timing attacks.
   void* random_arg = reinterpret_cast<void*>(EntropyMixer::instance());
@@ -261,7 +267,9 @@ void BaseMbedTlsSocket::clear_error_data() {
 void MbedTlsResourceGroup::init_conf(mbedtls_ssl_config* conf) {
   mbedtls_platform_set_calloc_free(tagging_mbedtls_calloc, tagging_mbedtls_free);
   mbedtls_ssl_config_init(conf);
+#if MBEDTLS_VERSION_MAJOR < 4
   mbedtls_ssl_conf_rng(conf, mbedtls_ctr_drbg_random, &ctr_drbg_);
+#endif
   auto transport = MBEDTLS_SSL_TRANSPORT_STREAM;
   auto client_server = (mode_ == TLS_SERVER) ? MBEDTLS_SSL_IS_SERVER : MBEDTLS_SSL_IS_CLIENT;
 
@@ -284,10 +292,15 @@ void MbedTlsResourceGroup::init_conf(mbedtls_ssl_config* conf) {
 }
 
 int MbedTlsResourceGroup::init() {
+#if MBEDTLS_VERSION_MAJOR < 4
   mbedtls_ctr_drbg_init(&ctr_drbg_);
   mbedtls_entropy_init(&entropy_);
   int ret = mbedtls_ctr_drbg_seed(&ctr_drbg_, mbedtls_entropy_func, &entropy_, null, 0);
   return ret;
+#else
+  // Does nothing if the platform already did it at boot.
+  return psa_crypto_init();
+#endif
 }
 
 uint32_t MbedTlsResourceGroup::on_event(Resource* resource, word data, uint32_t state) {
@@ -326,6 +339,9 @@ BaseMbedTlsSocket::~BaseMbedTlsSocket() {
     c = n;
   }
   clear_error_data();
+#if MBEDTLS_VERSION_MAJOR >= 4
+  mbedtls_platform_zeroize(key_block_, sizeof(key_block_));
+#endif
 }
 
 MbedTlsSocket::MbedTlsSocket(MbedTlsResourceGroup* group)
@@ -338,6 +354,10 @@ MbedTlsSocket::~MbedTlsSocket() {
 MODULE_IMPLEMENTATION(tls, MODULE_TLS)
 
 bool is_tls_malloc_failure(int err) {
+#if MBEDTLS_VERSION_MAJOR >= 4
+  // One code for all modules, and codes are no longer added together.
+  return err == PSA_ERROR_INSUFFICIENT_MEMORY;
+#else
   // For some reason Mbedtls doesn't seem to export this mask.
   static const int MBED_LOW_LEVEL_ERROR_MASK = 0x7f;
   // Error codes are negative so we use or-not instead of and.
@@ -355,6 +375,7 @@ bool is_tls_malloc_failure(int err) {
     return true;
   }
   return false;
+#endif
 }
 
 // None of the below messages can be longer than this.
@@ -438,7 +459,7 @@ Object* tls_error(BaseMbedTlsSocket* socket, Process* process, int err) {
   if (((-err) & 0xff80) == -MBEDTLS_ERR_SSL_CA_CHAIN_REQUIRED) {
     strncpy(buffer, "No root certificate provided.\n", BUFFER_LEN);
   }
-#ifdef TOIT_FREERTOS
+#if defined(TOIT_FREERTOS) || defined(TOIT_ZEPHYR)
   // On small platforms we don't want to pay the 14k to have all the error
   // messages from MbedTLS, so we just print the code and a link to the
   // explanation.
@@ -853,7 +874,7 @@ static int toit_tls_recv(void* ctx, unsigned char * buf, size_t len) {
   auto socket = unvoid_cast<MbedTlsSocket*>(ctx);
 
   int from = socket->from();
-  size_t result = Utils::min(socket->incoming_length() - from, len);
+  size_t result = Utils::min(static_cast<size_t>(socket->incoming_length() - from), len);
   if (result == 0) {
     return MBEDTLS_ERR_SSL_WANT_READ;
   }
@@ -888,9 +909,86 @@ bool MbedTlsSocket::init() {
 
   mbedtls_ssl_set_bio(&ssl, this, toit_tls_send, toit_tls_recv, null);
   mbedtls_ssl_conf_verify(&conf_, toit_tls_verify, this);
+#if MBEDTLS_VERSION_MAJOR >= 4
+  mbedtls_ssl_set_export_keys_cb(&ssl, export_keys, static_cast<BaseMbedTlsSocket*>(this));
+#endif
 
   return true;
 }
+
+#if MBEDTLS_VERSION_MAJOR >= 4
+void BaseMbedTlsSocket::export_keys(void* socket, mbedtls_ssl_key_export_type type,
+                                    const unsigned char* secret, size_t secret_length,
+                                    const unsigned char client_random[32], const unsigned char server_random[32],
+                                    mbedtls_tls_prf_types prf) {
+  if (type != MBEDTLS_SSL_KEY_EXPORT_TLS12_MASTER_SECRET) return;
+  auto self = unvoid_cast<BaseMbedTlsSocket*>(socket);
+  uint8 seed[64];  // RFC 5246, section 6.3: the server's random comes first.
+  memcpy(seed, server_random, 32);
+  memcpy(seed + 32, client_random, 32);
+  self->has_key_block_ = mbedtls_ssl_tls_prf(prf, secret, secret_length, "key expansion", seed, sizeof(seed),
+                                             self->key_block_, KEY_BLOCK_SIZE) == 0;
+}
+
+// Null for a connection Toit can't take over: it then stays with Mbed TLS.
+PRIMITIVE(get_internals) {
+  ARGS(BaseMbedTlsSocket, socket);
+  const uint8* key_block = socket->key_block();
+  const mbedtls_ssl_session* session = socket->ssl.session;
+  if (key_block == null || session == null) return process->null_object();
+  const mbedtls_ssl_ciphersuite_t* suite = mbedtls_ssl_ciphersuite_from_id(session->ciphersuite);
+  if (suite == null) return process->null_object();
+
+  int algorithm;
+  size_t iv_len;  // The part that comes from the handshake. Toit pads it.
+  switch (suite->cipher) {
+    case MBEDTLS_CIPHER_AES_128_GCM:
+    case MBEDTLS_CIPHER_AES_256_GCM:
+      algorithm = ALGORITHM_AES_GCM;
+      iv_len = 4;
+      break;
+    case MBEDTLS_CIPHER_CHACHA20_POLY1305:
+      algorithm = ALGORITHM_CHACHA20_POLY1305;
+      iv_len = 12;
+      break;
+    default:
+      return process->null_object();
+  }
+  size_t key_len = mbedtls_ssl_ciphersuite_get_cipher_key_bitlen(suite) >> 3;
+
+  ByteArray* encode_iv = process->allocate_byte_array(iv_len);
+  ByteArray* decode_iv = process->allocate_byte_array(iv_len);
+  ByteArray* encode_key = process->allocate_byte_array(key_len);
+  ByteArray* decode_key = process->allocate_byte_array(key_len);
+  ByteArray* session_id = process->allocate_byte_array(session->id_len);
+  ByteArray* session_ticket = process->allocate_byte_array(session->ticket_len);
+  ByteArray* master_secret = process->allocate_byte_array(sizeof(session->master));
+  Array* result = process->object_heap()->allocate_array(9, Smi::zero());
+  if (!encode_iv || !decode_iv || !encode_key || !decode_key || !result || !session_id || !session_ticket || !master_secret) FAIL(ALLOCATION_FAILED);
+
+  // The key block: the client's key, the server's key, the client's IV, the server's IV.
+  bool is_server = socket->is_server();
+  const uint8* ivs = key_block + 2 * key_len;
+  memcpy(ByteArray::Bytes(encode_key).address(), key_block + (is_server ? key_len : 0), key_len);
+  memcpy(ByteArray::Bytes(decode_key).address(), key_block + (is_server ? 0 : key_len), key_len);
+  memcpy(ByteArray::Bytes(encode_iv).address(), ivs + (is_server ? iv_len : 0), iv_len);
+  memcpy(ByteArray::Bytes(decode_iv).address(), ivs + (is_server ? 0 : iv_len), iv_len);
+  memcpy(ByteArray::Bytes(session_id).address(), session->id, session->id_len);
+  if (session->ticket_len != 0) memcpy(ByteArray::Bytes(session_ticket).address(), session->ticket, session->ticket_len);
+  memcpy(ByteArray::Bytes(master_secret).address(), session->master, sizeof(session->master));
+
+  result->at_put(0, Smi::from(algorithm));
+  result->at_put(1, encode_key);
+  result->at_put(2, decode_key);
+  result->at_put(3, encode_iv);
+  result->at_put(4, decode_iv);
+  result->at_put(5, session_id);
+  result->at_put(6, session_ticket);
+  result->at_put(7, master_secret);
+  result->at_put(8, Smi::from(session->ciphersuite));
+  return result;
+}
+#else  // MBEDTLS_VERSION_MAJOR >= 4
 
 #if MBEDTLS_VERSION_MAJOR >= 3 && MBEDTLS_VERSION_MINOR >= 5
 #define GET_KEY_BITLEN(info) (mbedtls_cipher_info_get_key_bitlen(info))
@@ -1024,6 +1122,7 @@ PRIMITIVE(get_internals) {
 
   return result;
 }
+#endif  // MBEDTLS_VERSION_MAJOR >= 4
 
 PRIMITIVE(get_random) {
   ARGS(MutableBlob, destination);
@@ -1031,7 +1130,9 @@ PRIMITIVE(get_random) {
   return process->null_object();
 }
 
-#ifdef TOIT_FREERTOS
+#if defined(TOIT_ZEPHYR)
+static const int HANDSHAKE_CONCURRENCY = CONFIG_TOIT_TLS_HANDSHAKES;
+#elif defined(TOIT_FREERTOS)
 // On small platforms we disallow concurrent handshakes
 // to avoid running into memory issues.
 static const int HANDSHAKE_CONCURRENCY = 1;

@@ -16,13 +16,15 @@
 #pragma once
 
 #define MBEDTLS_ALLOW_PRIVATE_ACCESS
-#include <mbedtls/ctr_drbg.h>
 #include <mbedtls/debug.h>
-#include <mbedtls/entropy.h>
 #include <mbedtls/gcm.h>
 #include <mbedtls/ssl_cookie.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/x509_crl.h>
+#if MBEDTLS_VERSION_MAJOR < 4  // From 4, TLS takes its random numbers from PSA.
+#include <mbedtls/ctr_drbg.h>
+#include <mbedtls/entropy.h>
+#endif
 
 #include "../heap.h"
 #include "../resource.h"
@@ -85,6 +87,20 @@ class BaseMbedTlsSocket : public TlsSocket {
   char* error_detail(int index) const { return error_details_[index]; }
   void clear_error_data();
 
+#if MBEDTLS_VERSION_MAJOR >= 4
+  // Mbed TLS 4 keeps the session's keys inside PSA, which does not give them
+  // back. Its key export callback has what they are derived from, so we derive
+  // them again there, for get_internals.
+  static const int KEY_BLOCK_SIZE = 2 * (32 + 12);  // Two keys, two IVs, no MAC keys (AEAD).
+  static void export_keys(void* socket, mbedtls_ssl_key_export_type type,
+                          const unsigned char* secret, size_t secret_length,
+                          const unsigned char client_random[32], const unsigned char server_random[32],
+                          mbedtls_tls_prf_types prf);
+  // Null if the handshake didn't get that far, or the derivation failed.
+  const uint8* key_block() const { return has_key_block_ ? key_block_ : null; }
+  bool is_server() const { return mbedtls_ssl_conf_get_endpoint(&conf_) == MBEDTLS_SSL_IS_SERVER; }
+#endif
+
  protected:
   mbedtls_ssl_config conf_;
 
@@ -93,6 +109,10 @@ class BaseMbedTlsSocket : public TlsSocket {
   mbedtls_pk_context* private_key_;
   uint32_t error_flags_;
   char* error_details_[ERROR_DETAILS];
+#if MBEDTLS_VERSION_MAJOR >= 4
+  uint8 key_block_[KEY_BLOCK_SIZE];
+  bool has_key_block_ = false;
+#endif
 };
 
 // A size that should be plenty for all known root certificates, but won't overflow the stack.
@@ -158,12 +178,12 @@ class MbedTlsResourceGroup : public ResourceGroup {
   Object* tls_socket_create(Process* process, const char* hostname);
   Object* tls_handshake(Process* process, TlsSocket* socket);
 
-  mbedtls_entropy_context* entropy() { return &entropy_; }
-
  private:
   void init_conf(mbedtls_ssl_config* conf);
+#if MBEDTLS_VERSION_MAJOR < 4
   mbedtls_entropy_context entropy_;
   mbedtls_ctr_drbg_context ctr_drbg_;
+#endif
   Mode mode_;
 
   friend class BaseMbedTlsSocket;

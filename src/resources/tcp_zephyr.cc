@@ -164,6 +164,8 @@ PRIMITIVE(write) {
   USE(proxy);
   int fd = fd_resource->id();
   if (from < 0 || from > to || to > data.length()) FAIL(OUT_OF_BOUNDS);
+  // TLS writes nothing now and then; the nRF9160 modem answers that with EINVAL (ztoit#79).
+  if (from == to) return Smi::from(0);
   int wrote = zsock_send(fd, data.address() + from, to - from, 0);
   if (wrote == -1) {
     if (errno == EAGAIN || errno == EWOULDBLOCK) {

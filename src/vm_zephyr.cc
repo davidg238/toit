@@ -23,6 +23,10 @@
 #include "event_sources/zephyr_keys.h"
 #include "event_sources/ble_udp_zephyr.h"
 
+#ifdef CONFIG_TOIT_TLS
+#include "event_sources/tls.h"
+#endif
+
 #include <zephyr/devicetree.h>
 #if DT_HAS_COMPAT_STATUS_OKAY(toit_platform)
 #include "event_sources/zephyr.h"
@@ -45,6 +49,9 @@ void VM::load_platform_event_sources() {
   event_manager()->add_event_source(_new ZsockEventSource());
 #elif defined(CONFIG_BT)
   event_manager()->add_event_source(_new BleUdpEventSource());  // UDP over the BLE relay.
+#endif
+#ifdef CONFIG_TOIT_TLS
+  event_manager()->add_event_source(_new TlsEventSource());
 #endif
 }
 
