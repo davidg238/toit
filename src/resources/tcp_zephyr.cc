@@ -221,7 +221,7 @@ PRIMITIVE(get_option) {
     case TCP_NO_DELAY: {
       int value = 0;
       socklen_t size = sizeof(value);
-      if (zsock_getsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &value, &size) != 0) {
+      if (zsock_getsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &value, &size) != 0 && errno != ENOPROTOOPT) {
         return Primitive::os_error(errno, process);
       }
       return BOOL(value != 0);
@@ -241,7 +241,9 @@ PRIMITIVE(set_option) {
       if (raw == process->true_object()) value = 1;
       else if (raw == process->false_object()) value = 0;
       else FAIL(WRONG_OBJECT_TYPE);
-      if (zsock_setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &value, sizeof(value)) != 0) {
+      // A hint: a stack without it (the nRF9160 modem) ignores it, as HTTP, MQTT and
+      // TLS all set it (ztoit#78). Reading it back then says false.
+      if (zsock_setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &value, sizeof(value)) != 0 && errno != ENOPROTOOPT) {
         return Primitive::os_error(errno, process);
       }
       return process->null_object();
