@@ -22,7 +22,7 @@ THREAD-ATTACH-TIMEOUT-MS_ ::= 60_000  // As ztoit's boot-time attach was.
 THREAD-ROLE-CHILD_ ::= 2  // otDeviceRole: child, router (3) and leader (4) are attached.
 WIFI-CONNECT-TIMEOUT-MS_ ::= 30_000  // Association plus DHCP; not tuned.
 BLE-CONNECT-TIMEOUT-MS_ ::= 30_000  // The bonded relay finding the advertiser; not tuned.
-LTE-REGISTER-TIMEOUT-MS_ ::= 300_000  // The first search scans many bands; not tuned.
+LTE-REGISTER-TIMEOUT-MS_ ::= 300_000  // The first search with a new SIM took 88 s, later ones under 30 s (ztoit#76).
 LINK-THREAD_ ::= 1  // link-kind_.
 LINK-WIFI_ ::= 2
 LINK-BLE_ ::= 3
@@ -34,6 +34,7 @@ LTE-UP_ ::= 2
 LTE-NO-SIM_ ::= 3
 LTE-DENIED_ ::= 4
 LTE-FAULT_ ::= 5
+LTE-RESET-LOOP_ ::= 6
 
 /**
 net.open on Zephyr: sockets run in the client process on the VM's own
@@ -135,6 +136,7 @@ class LteModule implements NetworkModule:
       if state == LTE-UP_: break
       if state == LTE-NO-SIM_: fail_ "lte: no usable SIM"
       if state == LTE-FAULT_: fail_ "lte: modem fault"
+      if state == LTE-RESET-LOOP_: fail_ "lte: too many resets, the modem joins no network for 30 minutes"
       if Time.monotonic-us > deadline:
         fail_ (state == LTE-DENIED_ ? "lte: registration denied" : "lte: no network found")
       sleep --ms=100
