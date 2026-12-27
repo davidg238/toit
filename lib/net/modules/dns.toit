@@ -440,7 +440,7 @@ abstract class DnsClientBase_ implements DnsClient:
     return answers
 
 
-  fetch-loop_ query/DnsQuery_ socket/udp.Socket --mdns/bool=false [--do-send] [--on-timeout] -> List:
+  fetch-loop_ query/DnsQuery_ --mdns/bool=false [--do-send] [--receive] [--on-timeout] -> List:
     retry-timeout := DNS-RETRY-TIMEOUT
     attempt-counter := 1
     while true:
@@ -453,7 +453,7 @@ abstract class DnsClientBase_ implements DnsClient:
           // Expect to get as many answers as we sent queries.
           remaining-tries := query.query-packets.size
           while remaining-tries != 0:
-            answer := socket.receive
+            answer/udp.Datagram := receive.call
             // mDNS responses might not match the query ID (e.g. unsolicited responses).
             // We pass the mdns flag to allow relaxed ID checking.
             result := decode-and-cache-response_ query answer.data --mdns=mdns
@@ -508,16 +508,21 @@ class DnsClient_ extends DnsClientBase_:
           current-server-index_ = (current-server-index_ + 1) % servers_.size
         throw error
 
-      return fetch-loop_ query socket --no-mdns
+      return fetch-loop_ query --no-mdns
+          --receive=: socket.receive
           --do-send=:
             query.query-packets.do: | type packet |
               socket.write packet
           --on-timeout=:
-            // The current server didn't respond after about 3 seconds. Move to the next.
-            current-server-index_ = (current-server-index_ + 1) % servers_.size
-            server-addr = servers_[current-server-index_]
-            // We reconnect the socket, as the server we are sending to has changed.
-            socket.connect server-addr
+            // The current server didn't respond in time. Move to the next, if there is one.
+            if servers_.size > 1:
+              current-server-index_ = (current-server-index_ + 1) % servers_.size
+              server-addr = servers_[current-server-index_]
+              // A new socket, as some network stacks can't connect one twice.
+              socket.close
+              socket = null
+              socket = network.udp-open
+              socket.connect server-addr
 
     finally:
       if socket: socket.close
@@ -550,7 +555,8 @@ class MdnsDnsClient extends DnsClientBase_:
 
       address := net.SocketAddress address_ port_
 
-      return fetch-loop_ query socket --mdns
+      return fetch-loop_ query --mdns
+          --receive=: socket.receive
           --do-send=:
             // Send block.
             query.query-packets.do: | type packet |
